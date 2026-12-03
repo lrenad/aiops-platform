@@ -3,21 +3,19 @@ from datetime import datetime, timezone
 import httpx
 from fastapi import FastAPI, HTTPException, Query
 
+from app.db import init_db, list_incidents, save_incident
+
 PROMETHEUS_URL = "http://localhost:9090"
 LOKI_URL = "http://localhost:3100"
 
 CPU_QUERY = '100 - (avg(rate(node_cpu_seconds_total{mode="idle"}[1m])) * 100)'
+DEFAULT_CPU_THRESHOLD = 30.0
 
 app = FastAPI(title="AIOps Platform API")
+init_db()
 
 
-@app.get("/health")
-def health():
-    return {"status": "ok"}
-
-
-@app.get("/metrics/cpu")
-def cpu_usage():
+def fetch_cpu() -> float:
     try:
         response = httpx.get(
             f"{PROMETHEUS_URL}/api/v1/query",
@@ -30,10 +28,47 @@ def cpu_usage():
 
     result = response.json()["data"]["result"]
     if not result:
-        raise HTTPException(status_code=404, detail="No CPU data returned")
+        raise HTTPException(
+            status_code=404,
+            detail="Prometheus returned no CPU data. Check that Node Exporter is running and the mac-node target is UP.",
+        )
+    return round(float(result[0]["value"][1]), 2)
 
-    value = float(result[0]["value"][1])
-    return {"metric": "cpu_percent", "value": round(value, 2)}
+
+@app.get("/health")
+def health():
+    return {"status": "ok"}
+
+
+@app.get("/metrics/cpu")
+def cpu_usage():
+    return {"metric": "cpu_percent", "value": fetch_cpu()}
+
+
+@app.get("/anomalies")
+def check_anomaly(threshold: float = Query(DEFAULT_CPU_THRESHOLD, ge=1, le=100)):
+    value = fetch_cpu()
+    return {
+        "metric": "cpu_percent",
+        "value": value,
+        "threshold": threshold,
+        "is_anomaly": value > threshold,
+    }
+
+
+@app.post("/analyze")
+def analyze(threshold: float = Query(DEFAULT_CPU_THRESHOLD, ge=1, le=100)):
+    value = fetch_cpu()
+    if value <= threshold:
+        return {"is_anomaly": False, "value": value, "threshold": threshold, "incident": None}
+
+    incident = save_incident("cpu_percent", value, threshold)
+    return {"is_anomaly": True, "value": value, "threshold": threshold, "incident": incident}
+
+
+@app.get("/incidents")
+def incidents(limit: int = Query(50, ge=1, le=200)):
+    return {"incidents": list_incidents(limit)}
 
 
 @app.get("/logs")

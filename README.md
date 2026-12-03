@@ -8,7 +8,7 @@ A monitoring project that collects metrics and logs from my machine and shows th
 - Collects Docker container logs with Grafana Alloy and Loki
 - Shows metrics and logs in Grafana dashboards
 - Includes a sample app that produces INFO, WARNING, and ERROR logs for testing
--  
+
 ## Tools
  
 Docker, Docker Compose, Prometheus, Grafana, Loki, Grafana Alloy, Python

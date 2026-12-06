@@ -1,3 +1,4 @@
+import json
 import sys
 from datetime import datetime, timedelta, timezone
 
@@ -7,6 +8,7 @@ import pandas as pd
 PROMETHEUS_URL = "http://localhost:9090"
 STEP = "15s"
 OUTPUT = "ai-engine/data/metrics.csv"
+SCENARIOS = "ai-engine/data/scenarios.json"
 
 QUERIES = {
     "cpu_percent": '100 - (avg(rate(node_cpu_seconds_total{mode="idle"}[1m])) * 100)',
@@ -35,10 +37,8 @@ def query_range(query, start, end):
     )
 
 
-def main(hours):
-    end = datetime.now(timezone.utc)
-    start = end - timedelta(hours=hours)
-
+def collect(start, end):
+    print(f"Collecting {start.isoformat()} -> {end.isoformat()}")
     columns = {name: query_range(query, start, end) for name, query in QUERIES.items()}
     frame = pd.DataFrame(columns).dropna()
     frame.index.name = "timestamp"
@@ -49,5 +49,13 @@ def main(hours):
 
 
 if __name__ == "__main__":
-    hours = float(sys.argv[1]) if len(sys.argv) > 1 else 6
-    main(min(hours, 24))
+    if len(sys.argv) > 1 and sys.argv[1] == "scenario":
+        with open(SCENARIOS) as file:
+            phases = json.load(file)
+        start = pd.Timestamp(phases[0]["start"]) - pd.Timedelta(minutes=2)
+        end = pd.Timestamp(phases[-1]["end"]) + pd.Timedelta(minutes=2)
+        collect(start.to_pydatetime(), end.to_pydatetime())
+    else:
+        hours = float(sys.argv[1]) if len(sys.argv) > 1 else 6
+        now = datetime.now(timezone.utc)
+        collect(now - timedelta(hours=min(hours, 24)), now)

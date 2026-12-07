@@ -1,6 +1,7 @@
 import json
 import subprocess
 import time
+import sys
 from datetime import datetime, timezone
 
 OUTPUT = "ai-engine/data/scenarios.json"
@@ -12,6 +13,18 @@ PHASES = [
     {"name": "load_8", "label": 1, "seconds": 180, "load_procs": 8},
     {"name": "normal_3", "label": 0, "seconds": 300, "load_procs": 0},
 ]
+
+MILD_PHASES = [
+    {"name": "normal_a", "label": 0, "seconds": 240, "load_procs": 0},
+    {"name": "mild_1", "label": 1, "seconds": 180, "load_procs": 1},
+    {"name": "normal_b", "label": 0, "seconds": 180, "load_procs": 0},
+    {"name": "mild_2", "label": 1, "seconds": 180, "load_procs": 2},
+    {"name": "normal_c", "label": 0, "seconds": 180, "load_procs": 0},
+]
+
+if len(sys.argv) > 1 and sys.argv[1] == "mild":
+    PHASES = MILD_PHASES
+    OUTPUT = "ai-engine/data/scenarios_mild.json"
 
 
 def start_load(count):

@@ -37,25 +37,28 @@ def query_range(query, start, end):
     )
 
 
-def collect(start, end):
+def collect(start, end, output=OUTPUT):
     print(f"Collecting {start.isoformat()} -> {end.isoformat()}")
     columns = {name: query_range(query, start, end) for name, query in QUERIES.items()}
     frame = pd.DataFrame(columns).dropna()
     frame.index.name = "timestamp"
-    frame.to_csv(OUTPUT)
+    frame.to_csv(output)
 
-    print(f"Saved {len(frame)} rows to {OUTPUT}")
+    print(f"Saved {len(frame)} rows to {output}")
     print(frame.describe().round(2))
 
 
 if __name__ == "__main__":
     if len(sys.argv) > 1 and sys.argv[1] == "scenario":
-        with open(SCENARIOS) as file:
+        suffix = sys.argv[2] if len(sys.argv) > 2 else ""
+        scenario_file = f"ai-engine/data/scenarios{suffix}.json"
+        output_file = f"ai-engine/data/metrics{suffix}.csv"
+        with open(scenario_file) as file:
             phases = json.load(file)
         start = pd.Timestamp(phases[0]["start"]) - pd.Timedelta(minutes=2)
         end = pd.Timestamp(phases[-1]["end"]) + pd.Timedelta(minutes=2)
-        collect(start.to_pydatetime(), end.to_pydatetime())
+        collect(start.to_pydatetime(), end.to_pydatetime(), output_file)
     else:
         hours = float(sys.argv[1]) if len(sys.argv) > 1 else 6
         now = datetime.now(timezone.utc)
-        collect(now - timedelta(hours=min(hours, 24)), now)
+        collect(now - timedelta(hours=min(hours, 24)), now,)

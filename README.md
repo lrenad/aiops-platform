@@ -54,7 +54,7 @@ Stop it with `Ctrl+C`.
 - [x] Prometheus and Grafana dashboards
 - [x] Log collection with Loki and Alloy
 - [x] FastAPI backend
-- [ ] Anomaly detection with Isolation Forest
+- [x] Anomaly detection with Isolation Forest
 - [ ] Incident summaries from metrics and logs
 - [ ] CI with GitHub Actions
  

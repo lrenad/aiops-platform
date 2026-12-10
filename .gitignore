@@ -5,3 +5,4 @@ __pycache__/
 .DS_Store
 *.db
 ai-engine/data/*.csv
+ai-engine/models/*.joblib

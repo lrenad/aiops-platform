@@ -1,6 +1,6 @@
 # AI-Powered Cloud Infrastructure Monitoring & AIOps Platform
 
-A self-hosted monitoring project that collects infrastructure metrics and application logs, detects unusual CPU behavior with simple statistics and machine learning, and stores detected incidents through a REST API.
+A self-hosted monitoring project that collects infrastructure metrics and application logs, ddetects unusual CPU behavior with simple statistics and machine learning, and records incidents in a database exposed through a FastAPI backend.
 
 I built it to learn observability, containers, backend development, and anomaly detection in one project, and to test honestly whether machine learning is worth using over simple methods.
 

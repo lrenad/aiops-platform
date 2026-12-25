@@ -1,8 +1,9 @@
+import os
 import sqlite3
 from datetime import datetime, timezone
 from pathlib import Path
 
-DB_PATH = Path(__file__).resolve().parent.parent / "incidents.db"
+DB_PATH = Path(os.getenv("DB_PATH") or Path(__file__).resolve().parent.parent / "incidents.db")
 
 
 def _connect():

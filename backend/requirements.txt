@@ -2,5 +2,8 @@ fastapi
 uvicorn[standard]
 httpx
 pandas
-scikit-learn
+# The saved model only loads reliably with the version that trained it.
+# After changing this, rebuild the image and run ai-engine/training/train.py again.
+scikit-learn==1.9.1; python_version >= "3.11"
+scikit-learn; python_version < "3.11"
 joblib

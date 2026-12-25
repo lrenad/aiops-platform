@@ -1,4 +1,5 @@
 import json
+import os
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
@@ -9,14 +10,14 @@ from fastapi import FastAPI, HTTPException, Query
 
 from app.db import init_db, list_incidents, save_incident
 
-PROMETHEUS_URL = "http://localhost:9090"
-LOKI_URL = "http://localhost:3100"
+PROMETHEUS_URL = os.getenv("PROMETHEUS_URL", "http://localhost:9090")
+LOKI_URL = os.getenv("LOKI_URL", "http://localhost:3100")
 
 CPU_QUERY = '100 - (avg(rate(node_cpu_seconds_total{mode="idle"}[1m])) * 100)'
 COVERAGE_QUERY = 'count_over_time(up{job="mac-node"}[1m])'
 DEFAULT_CPU_THRESHOLD = 30.0
 
-MODEL_DIR = Path(__file__).resolve().parents[2] / "ai-engine" / "models"
+MODEL_DIR = Path(os.getenv("MODEL_DIR") or Path(__file__).resolve().parents[2] / "ai-engine" / "models")
 Z_LIMIT = 3.0
 HISTORY_MINUTES = 30
 MIN_HISTORY_POINTS = 40

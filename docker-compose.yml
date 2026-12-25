@@ -25,6 +25,20 @@ services:
       sleep 1;
       done'
 
+  backend:
+    build: ./backend
+    ports:
+      - "127.0.0.1:8000:8000"
+    environment:
+      PROMETHEUS_URL: http://prometheus:9090
+      LOKI_URL: http://loki:3100
+    volumes:
+      - ./ai-engine/models:/models:ro
+      - backend-data:/data
+    depends_on:
+      - prometheus
+      - loki
+
   loki:
     image: grafana/loki:latest
     ports:
@@ -42,5 +56,6 @@ services:
       - loki
 
 volumes:
+  backend-data:
   grafana-data:
   loki-data:

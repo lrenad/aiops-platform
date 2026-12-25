@@ -6,7 +6,7 @@ A self-hosted monitoring project that collects infrastructure metrics and applic
 
 I built it to learn observability, containers, backend development, and anomaly detection in one project, and to test honestly whether machine learning is worth using over simple methods.
 
-> **Status: in progress.** The monitoring stack, backend API, incident storage, detector comparison, and automated tests are working. Log-based incident summaries, containerizing the backend, and infrastructure as code are still ahead. See the [Roadmap](#roadmap).
+> **Status: in progress.** The monitoring stack, backend API, incident storage, detector comparison, automated tests, and containerized setup are working. Log-based incident summaries and infrastructure as code are still ahead. See the [Roadmap](#roadmap).
 
 ---
 
@@ -69,7 +69,7 @@ I built it to learn observability, containers, backend development, and anomaly 
 
 **Metrics vs. logs:** Prometheus stores numbers over time (CPU percent every 15 seconds). Loki stores text lines (`ERROR database connection timeout`). A metric spike tells you *that* something changed, and the logs from the same minutes help explain *why*.
 
-Prometheus, Grafana, Loki, Alloy, and the sample app run in Docker Compose. Node Exporter runs directly on the Mac, and the FastAPI backend runs locally in a Python virtual environment.
+Prometheus, Grafana, Loki, Alloy, the sample app, and the FastAPI backend run in Docker Compose. Node Exporter runs directly on the Mac.
 
 ## Tech stack
 
@@ -92,7 +92,7 @@ Everything is free and runs locally.
 ```
 aiops-platform/
 ├── .github/workflows/tests.yml   # runs the tests on GitHub Actions
-├── docker-compose.yml            # Prometheus, Grafana, Loki, Alloy, log generator
+├── docker-compose.yml            # backend, Prometheus, Grafana, Loki, Alloy, log generator
 ├── monitoring/
 │   ├── prometheus/prometheus.yml # scrape configuration
 │   └── alloy/config.alloy        # Docker log collection pipeline
@@ -100,6 +100,7 @@ aiops-platform/
 │   ├── app/
 │   │   ├── main.py               # FastAPI routes and detector logic
 │   │   └── db.py                 # SQLite incident storage
+│   ├── Dockerfile                # backend container image
 │   ├── tests/                    # pytest suite for the API and detectors
 │   ├── pytest.ini
 │   ├── requirements.txt
@@ -153,7 +154,7 @@ brew services start node_exporter
 
 Check that http://localhost:9100/metrics shows metric text.
 
-### 3. Start the monitoring stack
+### 3. Start the platform
 
 ```bash
 docker compose up -d
@@ -162,6 +163,7 @@ docker compose ps
 
 | Service | URL |
 |---|---|
+| API | http://localhost:8000/docs |
 | Grafana | http://localhost:3000 |
 | Prometheus | http://localhost:9090 |
 | Loki | http://localhost:3100 (API only) |
@@ -174,6 +176,8 @@ In Prometheus, **Status → Targets** should show both targets as **UP**. Grafan
 2. **Connections → Data sources → Add data source → Loki**, URL `http://loki:3100`
 
 ### 5. Set up the Python environment
+
+The API itself runs in Docker. The environment is needed for the experiments, the tests, and local development.
 
 Create the environment with a Python 3.10+ interpreter and check the version after activating it:
 
@@ -194,14 +198,15 @@ pip install psutil matplotlib -r backend/requirements.txt
 python ai-engine/training/train.py
 ```
 
-You can skip this for now if you only want the other endpoints. The API loads the files at startup, so restart it after training.
-
-### 7. Run the API
+You can skip this for now if you only want the other endpoints. The API loads the files at startup, so restart it after training:
 
 ```bash
-cd backend
-uvicorn app.main:app --reload
+docker compose restart backend
 ```
+
+The saved model only loads reliably with the scikit-learn version that trained it, so that version is pinned in `backend/requirements.txt`. If you change it, reinstall the requirements, train again, and run `docker compose up -d --build backend`.
+
+### 7. Use the API
 
 Open http://127.0.0.1:8000/docs for the interactive API documentation, or try it from a terminal:
 
@@ -211,6 +216,25 @@ curl -X POST http://127.0.0.1:8000/analyze
 curl "http://127.0.0.1:8000/logs?level=ERROR&limit=5"
 ```
 
+### Developing the backend
+
+After changing the code, rebuild the container with `docker compose up -d --build backend`. For automatic reloading, run the API outside Docker instead:
+
+```bash
+docker compose stop backend
+cd backend
+uvicorn app.main:app --reload
+```
+
+| Variable | Default outside Docker |
+|---|---|
+| `PROMETHEUS_URL` | `http://localhost:9090` |
+| `LOKI_URL` | `http://localhost:3100` |
+| `MODEL_DIR` | `ai-engine/models` |
+| `DB_PATH` | `backend/incidents.db` |
+
+The container keeps incidents in its own Docker volume, so they are separate from the local `incidents.db`.
+
 ### Running the tests
 
 ```bash
@@ -219,7 +243,7 @@ cd backend
 python -m pytest
 ```
 
-The tests replace Prometheus, Loki, the trained model, and the database with test versions, so they need neither the monitoring stack nor the detector files. GitHub Actions runs them on Python 3.10 and 3.14 for every push to `main` and every pull request.
+The tests replace Prometheus, Loki, the trained model, and the database with test versions, so they need neither the monitoring stack nor the detector files. GitHub Actions runs them on Python 3.10 and 3.14 for every push to `main` and every pull request. It also builds the Docker image and checks that the container becomes healthy.
 
 ### Stopping
 
@@ -228,7 +252,7 @@ docker compose down
 brew services stop node_exporter
 ```
 
-Grafana settings and Loki logs are kept in named volumes. Prometheus has no named volume, so `docker compose down` loses its metric history. Collect scenario metrics into CSV before running it, or use `docker compose stop` instead.
+Incidents, Grafana settings, and Loki logs are kept in named volumes. Prometheus has no named volume, so `docker compose down` loses its metric history. Collect scenario metrics into CSV before running it, or use `docker compose stop` instead.
 
 ## API reference
 
@@ -399,13 +423,13 @@ sum(count_over_time({service="log-generator"} |= "ERROR" [1m]))
 - Incidents store only the time, metric, value, limit, and an `open` status. They are not linked to logs, and there is no endpoint to close them.
 - Checks run only when the API is called. There is no scheduler or alerting.
 - The automated tests cover the API and detector logic with simulated Prometheus and Loki responses. The data scripts are untested, and nothing tests the full running stack.
-- The backend is not containerized.
 - macOS-specific details (the disk path and the `en0` network interface) need changing on other systems.
 - The log generator produces synthetic logs.
 
 ## Security notes
 
-- Prometheus, Grafana, and Loki are bound to `127.0.0.1`.
+- The API, Prometheus, Grafana, and Loki are bound to `127.0.0.1`. The API has no authentication, so do not expose it.
+- The backend container runs as a non-root user and mounts the model folder read-only.
 - Alloy mounts the Docker socket to read container logs. That gives it visibility into Docker, which is acceptable on a personal laptop but should not be copied to shared or public servers.
 - Change the default Grafana password on first login.
 - Secrets, the virtual environment, the database, and metric CSV files are excluded through `.gitignore`.
@@ -426,9 +450,10 @@ sum(count_over_time({service="log-generator"} |= "ERROR" [1m]))
 - [ ] Incident summaries that combine an anomaly with related logs (rule-based first, optional local LLM later)
 - [ ] Anomaly detection on more metrics (memory, network, log error rate)
 - [x] Automated tests for the API
-- [ ] Containerize the backend and run everything with Docker Compose
+- [x] Containerize the backend and run everything with Docker Compose
 - [x] CI with GitHub Actions (tests)
-- [ ] Add a Docker build and dependency scan to CI
+- [x] Docker build in CI
+- [ ] Dependency scan in CI
 - [ ] Infrastructure as Code with Terraform against a local emulator, to stay free
 - [ ] Architecture diagram and demo video
 

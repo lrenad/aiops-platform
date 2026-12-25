@@ -26,3 +26,20 @@ jobs:
       - run: pip install -r backend/requirements-dev.txt
       - run: python -m pytest
         working-directory: backend
+
+  docker:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+      - run: docker build -t aiops-backend backend
+      - name: Check that the container becomes healthy
+        run: |
+          docker run -d --name backend aiops-backend
+          for i in $(seq 30); do
+            status=$(docker inspect -f '{{.State.Health.Status}}' backend)
+            [ "$status" = healthy ] && exit 0
+            sleep 1
+          done
+          docker logs backend
+          exit 1

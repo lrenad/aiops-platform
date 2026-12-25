@@ -33,7 +33,7 @@ I built it to learn observability, containers, backend development, and anomaly 
 - **Collects logs:** container logs gathered by Grafana Alloy and stored in Loki, searchable with LogQL.
 - **Visualizes everything:** Grafana dashboards show metrics and logs side by side.
 - **Serves data through an API:** a FastAPI backend fetches the current CPU usage from Prometheus and recent logs from Loki.
-- **Detects anomalies:** four detectors (rolling limit, z-score, Isolation Forest, fixed threshold) judge each CPU reading, and the response shows which one made the decision.
+- **Detects anomalies:** four detectors (z-score, rolling limit, Isolation Forest, fixed threshold) judge each CPU reading. The z-score decides, and the response shows what the others said.
 - **Stores incidents:** anomalies found by `POST /analyze` are saved to a SQLite database and listed through the API.
 - **Guards against bad readings:** if the machine was asleep and Prometheus has too few recent samples, the API says so instead of judging an unreliable value.
 - **Includes a test bench:** scripts that create labeled load scenarios, collect the matching metrics, and compare the detectors with precision and recall.
@@ -107,6 +107,7 @@ aiops-platform/
 │   ├── training/
 │   │   ├── evaluate.py           # heavy-load detector comparison
 │   │   ├── evaluate_mild.py      # mild-load detector comparison
+│   │   ├── evaluate_rolling.py   # rolling detector on both runs, plus a simulated long load
 │   │   └── train.py              # trains and saves the detectors used by the API
 │   └── models/
 │       └── baseline.json         # learned normal CPU mean and standard deviation
@@ -230,8 +231,8 @@ Illustrative response from `GET /anomalies` (values are examples, not a measured
   "metric": "cpu_percent",
   "value": 16.4,
   "is_anomaly": true,
-  "decided_by": "rolling",
-  "limit": 13.4,
+  "decided_by": "z_score",
+  "limit": 14.01,
   "detectors": {
     "z_score_limit": 14.01,
     "fixed_threshold": false,
@@ -243,7 +244,7 @@ Illustrative response from `GET /anomalies` (values are examples, not a measured
 }
 ```
 
-`rolling` and `rolling_limit` are `null` when there is not enough recent history, and `decided_by` is then `z_score`.
+`rolling` and `rolling_limit` are `null` when there are fewer than 40 recent history points (about 10 minutes).
 
 Nothing calls `/analyze` automatically. Each call that finds an anomaly saves a new incident, so repeated calls during one spike create several.
 
@@ -266,9 +267,9 @@ The API runs four detectors on CPU usage:
 | Z-score | CPU more than 3 standard deviations above the mean of normal training data. The limit is learned from data. |
 | Isolation Forest | An unsupervised scikit-learn model trained on normal data only. Flags readings that are easy to isolate in random decision trees. |
 
-The rolling limit makes the decision when there are at least 40 history points (about 10 minutes). Otherwise the z-score decides. The response shows what every detector said, so they can be compared live.
+The z-score makes the decision, because it performed best in the tests below and is easy to explain. The response shows what every detector said, so they can be compared live.
 
-The rolling limit was added after the experiments below and **has not been evaluated on the labeled scenarios yet**. The results cover the other three detectors only.
+The rolling limit used to make the decision. It was demoted after [Result 3](#result-3-the-rolling-limit) showed that it misses anomalies.
 
 ### Test method
 
@@ -300,6 +301,19 @@ The load was chosen to stay under the 30% threshold (anomalous rows averaged abo
 
 ![Mild load comparison](docs/screenshots/mild_comparison.png)
 
+### Result 3: the rolling limit
+
+The rolling limit needs at least 40 recent readings, so it was tested with the z-score as a fallback, which is how the API first used it.
+
+| Method | Heavy: caught | Mild: caught | False alarms (both runs) |
+|---|---|---|---|
+| Z-score (> 3 std) | 16/16 | 16/16 | 0/61 |
+| Rolling limit, z-score fallback | 16/16 | 8/16 | 0/61 |
+
+All 8 mild catches came from the fallback. The rolling limit itself judged only the second mild load and caught 0 of 8. The first load was still in its history and had pushed the limit to about 30%, above the second load's 27%.
+
+This test is hard on the rolling limit, because the recording gave it 10 to 18 minutes of history instead of 30. It should do better after a long quiet period, but it is unreliable soon after a spike. It also gets used to sustained load: in a simulation (not measured data), it began missing a constant load after about 10 minutes at 22% CPU and 15 minutes at 50% or 90%.
+
 ### How to read these results
 
 - A threshold chosen by guesswork cannot see anomalies smaller than itself. A limit learned from normal data can.
@@ -324,6 +338,9 @@ caffeinate -i python ai-engine/data/run_scenario.py mild
 python ai-engine/data/collect_metrics.py scenario _mild
 python ai-engine/training/evaluate_mild.py
 
+# Rolling detector on both runs (a few seconds)
+python ai-engine/training/evaluate_rolling.py
+
 # Train the detectors used by the API
 python ai-engine/training/train.py
 ```
@@ -341,8 +358,8 @@ sum(count_over_time({service="log-generator"} |= "ERROR" [1m]))
 - **Alloy instead of Promtail:** Promtail has been replaced by Grafana Alloy as the recommended log collector.
 - **Node Exporter on the host:** inside Docker it would report the Docker VM's resources, not the Mac's.
 - **SQLite first:** no extra service to run for a first version. PostgreSQL in Docker is a possible later step.
-- **Rolling limit first, z-score as fallback:** a limit based on the last 30 minutes follows changes in what is normal, while a fixed baseline goes stale. The z-score performed best in testing and covers the time before enough history exists.
-- **Median instead of mean for the rolling limit:** a short spike in the history barely moves it.
+- **Z-score decides, rolling limit is informational:** the adaptive limit was expected to be better, but testing showed that recent spikes hide later anomalies. The trade-off is that the z-score baseline can go stale and needs occasional retraining.
+- **Median instead of mean for the rolling limit:** one brief spike in a full 30-minute history moves it much less than an average. Result 3 shows the limits of this.
 - **Learn the baseline from labeled scenarios:** controlled tests give ground truth, which lets precision and recall be measured instead of guessed.
 - **Ports bound to `127.0.0.1`:** the monitoring tools are not reachable from other devices on the network.
 
@@ -352,13 +369,14 @@ sum(count_over_time({service="log-generator"} |= "ERROR" [1m]))
 - **Match metrics to labels by timestamp.** An empty training set was caused by scenario times from one day and metrics from another. The collection script now reads its time window from the scenario file.
 - **Know which Python the virtual environment uses.** The environment was first built with the old system Python and failed on newer syntax. Check `python --version` after activating.
 - **Platform details matter.** On macOS the data volume is `/System/Volumes/Data`, and a naive disk check on `/` reports a misleading number.
+- **Test a new method before letting it decide.** The rolling detector looked like an upgrade and was put in charge of the API first. Measuring it showed that it missed half of the mild anomalies.
 - **Feature choice affects results.** Adding network traffic increased false alarms.
 
 ## Limitations
 
 - Only CPU is evaluated for anomalies. Memory, disk, and error-rate detection are not implemented.
 - The z-score and Isolation Forest are trained on one machine's normal behavior and will need retraining if conditions change (baseline drift).
-- The rolling limit has not been measured on labeled data. It also gets used to sustained load: once high CPU fills about half of the 30-minute window, it counts as normal.
+- The rolling limit misses anomalies that follow a recent spike and gets used to sustained load, so it does not decide.
 - `run_scenario.py` does not check that the machine is idle before it starts.
 - Isolation Forest uses a single feature here, so it cannot show the multi-metric advantages it is designed for.
 - Incidents store only the time, metric, value, limit, and an `open` status. They are not linked to logs, and there is no endpoint to close them.
@@ -385,7 +403,7 @@ sum(count_over_time({service="log-generator"} |= "ERROR" [1m]))
 - [x] Labeled load scenarios and detector comparison (threshold, z-score, Isolation Forest)
 - [x] Detectors served through `/anomalies` and `/analyze`
 - [x] Rolling detector and sleep guard in the API
-- [ ] Evaluate the rolling detector on the labeled scenarios
+- [x] Evaluate the rolling detector on the labeled scenarios
 - [ ] Idle check in the scenario script
 - [ ] Incident summaries that combine an anomaly with related logs (rule-based first, optional local LLM later)
 - [ ] Anomaly detection on more metrics (memory, network, log error rate)

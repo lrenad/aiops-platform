@@ -132,8 +132,8 @@ def detect(value: float, history: list) -> dict:
 
 
 def decide(verdicts: dict):
-    if verdicts["rolling"] is not None:
-        return verdicts["rolling"], verdicts["rolling_limit"], "rolling"
+    # The rolling verdict is informational: recent spikes raise its limit and hide
+    # later anomalies (see ai-engine/training/evaluate_rolling.py).
     return verdicts["z_score"], verdicts["z_score_limit"], "z_score"
 
 

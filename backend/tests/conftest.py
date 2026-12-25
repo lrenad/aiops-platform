@@ -34,12 +34,15 @@ class FakeBackends:
         self.log_streams = []
         self.failure = None
         self.status = 200
+        self.loki_failure = None
         self.loki_params = None
 
     def get(self, url, params, timeout):
         if self.failure:
             raise self.failure
         if url.startswith(main.LOKI_URL):
+            if self.loki_failure:
+                raise self.loki_failure
             self.loki_params = params
             result = self.log_streams
         elif url.endswith("/query_range"):

@@ -1,3 +1,4 @@
+import json
 import os
 import sqlite3
 from datetime import datetime, timezone
@@ -22,32 +23,38 @@ def init_db():
             metric TEXT NOT NULL,
             value REAL NOT NULL,
             threshold REAL NOT NULL,
-            status TEXT NOT NULL DEFAULT 'open'
+            status TEXT NOT NULL DEFAULT 'open',
+            summary TEXT,
+            logs TEXT
         )
         """
     )
+    # Databases created before summaries existed lack these columns.
+    existing = {row["name"] for row in conn.execute("PRAGMA table_info(incidents)")}
+    for column in ("summary", "logs"):
+        if column not in existing:
+            conn.execute(f"ALTER TABLE incidents ADD COLUMN {column} TEXT")
     conn.commit()
     conn.close()
 
 
-def save_incident(metric: str, value: float, threshold: float) -> dict:
+def _to_dict(row) -> dict:
+    incident = dict(row)
+    incident["logs"] = json.loads(incident["logs"]) if incident["logs"] else None
+    return incident
+
+
+def save_incident(metric: str, value: float, threshold: float, summary: str, logs: dict | None) -> dict:
     created_at = datetime.now(timezone.utc).isoformat()
     conn = _connect()
     cursor = conn.execute(
-        "INSERT INTO incidents (created_at, metric, value, threshold) VALUES (?, ?, ?, ?)",
-        (created_at, metric, value, threshold),
+        "INSERT INTO incidents (created_at, metric, value, threshold, summary, logs) VALUES (?, ?, ?, ?, ?, ?)",
+        (created_at, metric, value, threshold, summary, json.dumps(logs) if logs else None),
     )
     conn.commit()
-    incident_id = cursor.lastrowid
+    row = conn.execute("SELECT * FROM incidents WHERE id = ?", (cursor.lastrowid,)).fetchone()
     conn.close()
-    return {
-        "id": incident_id,
-        "created_at": created_at,
-        "metric": metric,
-        "value": value,
-        "threshold": threshold,
-        "status": "open",
-    }
+    return _to_dict(row)
 
 
 def list_incidents(limit: int = 50) -> list:
@@ -56,4 +63,4 @@ def list_incidents(limit: int = 50) -> list:
         "SELECT * FROM incidents ORDER BY id DESC LIMIT ?", (limit,)
     ).fetchall()
     conn.close()
-    return [dict(row) for row in rows]
+    return [_to_dict(row) for row in rows]

@@ -1,5 +1,7 @@
 import json
+import logging
 import os
+import time
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
@@ -9,6 +11,7 @@ import pandas as pd
 from fastapi import FastAPI, HTTPException, Query
 
 from app.db import init_db, list_incidents, save_incident
+from app.summary import LOG_QUERY, MAX_LOG_LINES, WINDOW_MINUTES, analyze_logs, write_summary
 
 PROMETHEUS_URL = os.getenv("PROMETHEUS_URL", "http://localhost:9090")
 LOKI_URL = os.getenv("LOKI_URL", "http://localhost:3100")
@@ -23,6 +26,8 @@ HISTORY_MINUTES = 30
 MIN_HISTORY_POINTS = 40
 MIN_SPREAD = 2.0
 MIN_SAMPLES = 3
+
+logger = logging.getLogger("uvicorn.error")
 
 app = FastAPI(title="AIOps Platform API")
 init_db()
@@ -138,6 +143,33 @@ def decide(verdicts: dict):
     return verdicts["z_score"], verdicts["z_score_limit"], "z_score"
 
 
+def fetch_incident_logs() -> dict | None:
+    """Log evidence for an incident, or None if Loki fails, so the incident is still saved."""
+    now = time.time_ns()
+    try:
+        response = httpx.get(
+            f"{LOKI_URL}/loki/api/v1/query_range",
+            params={
+                "query": LOG_QUERY,
+                "start": now - 2 * WINDOW_MINUTES * 60 * 10**9,
+                "end": now,
+                "limit": MAX_LOG_LINES,
+            },
+            timeout=10,
+        )
+        response.raise_for_status()
+    except httpx.HTTPError as error:
+        logger.warning("Could not fetch logs for the incident: %s", error)
+        return None
+
+    entries = [
+        (int(timestamp), stream["stream"].get("service", "unknown"), line)
+        for stream in response.json()["data"]["result"]
+        for timestamp, line in stream["values"]
+    ]
+    return analyze_logs(entries, now)
+
+
 @app.get("/health")
 def health():
     return {"status": "ok"}
@@ -171,7 +203,8 @@ def analyze():
     if not is_anomaly:
         return {"is_anomaly": False, "value": value, "decided_by": method, "detectors": verdicts, "incident": None}
 
-    incident = save_incident("cpu_percent", value, limit)
+    logs = fetch_incident_logs()
+    incident = save_incident("cpu_percent", value, limit, write_summary(value, limit, logs), logs)
     return {"is_anomaly": True, "value": value, "decided_by": method, "detectors": verdicts, "incident": incident}
 
 

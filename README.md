@@ -1,10 +1,12 @@
 # AI-Powered Cloud Infrastructure Monitoring & AIOps Platform
 
+[![Tests](https://github.com/lrenad/aiops-platform/actions/workflows/tests.yml/badge.svg?branch=main)](https://github.com/lrenad/aiops-platform/actions/workflows/tests.yml)
+
 A self-hosted monitoring project that collects infrastructure metrics and application logs, detects unusual CPU behavior with simple statistics and machine learning, and records incidents in a database exposed through a FastAPI backend.
 
 I built it to learn observability, containers, backend development, and anomaly detection in one project, and to test honestly whether machine learning is worth using over simple methods.
 
-> **Status: in progress.** The monitoring stack, backend API, incident storage, and detector comparison are working. Log-based incident summaries, containerizing the backend, CI/CD, and infrastructure as code are still ahead. See the [Roadmap](#roadmap).
+> **Status: in progress.** The monitoring stack, backend API, incident storage, detector comparison, and automated tests are working. Log-based incident summaries, containerizing the backend, and infrastructure as code are still ahead. See the [Roadmap](#roadmap).
 
 ---
 
@@ -80,6 +82,7 @@ Prometheus, Grafana, Loki, Alloy, and the sample app run in Docker Compose. Node
 | Storage | SQLite |
 | Machine learning | scikit-learn (Isolation Forest), pandas, NumPy |
 | Containers | Docker, Docker Compose |
+| Testing and CI | pytest, GitHub Actions |
 | Query languages | PromQL, LogQL |
 
 Everything is free and runs locally.
@@ -88,6 +91,7 @@ Everything is free and runs locally.
 
 ```
 aiops-platform/
+├── .github/workflows/tests.yml   # runs the tests on GitHub Actions
 ├── docker-compose.yml            # Prometheus, Grafana, Loki, Alloy, log generator
 ├── monitoring/
 │   ├── prometheus/prometheus.yml # scrape configuration
@@ -96,7 +100,10 @@ aiops-platform/
 │   ├── app/
 │   │   ├── main.py               # FastAPI routes and detector logic
 │   │   └── db.py                 # SQLite incident storage
-│   └── requirements.txt
+│   ├── tests/                    # pytest suite for the API and detectors
+│   ├── pytest.ini
+│   ├── requirements.txt
+│   └── requirements-dev.txt      # adds pytest
 ├── ai-engine/
 │   ├── data/
 │   │   ├── collect_metrics.py    # pulls metrics from Prometheus into CSV
@@ -203,6 +210,16 @@ curl http://127.0.0.1:8000/anomalies
 curl -X POST http://127.0.0.1:8000/analyze
 curl "http://127.0.0.1:8000/logs?level=ERROR&limit=5"
 ```
+
+### Running the tests
+
+```bash
+pip install -r backend/requirements-dev.txt
+cd backend
+python -m pytest
+```
+
+The tests replace Prometheus, Loki, the trained model, and the database with test versions, so they need neither the monitoring stack nor the detector files. GitHub Actions runs them on Python 3.10 and 3.14 for every push to `main` and every pull request.
 
 ### Stopping
 
@@ -381,7 +398,8 @@ sum(count_over_time({service="log-generator"} |= "ERROR" [1m]))
 - Isolation Forest uses a single feature here, so it cannot show the multi-metric advantages it is designed for.
 - Incidents store only the time, metric, value, limit, and an `open` status. They are not linked to logs, and there is no endpoint to close them.
 - Checks run only when the API is called. There is no scheduler or alerting.
-- There are no automated tests yet, and the backend is not containerized.
+- The automated tests cover the API and detector logic with simulated Prometheus and Loki responses. The data scripts are untested, and nothing tests the full running stack.
+- The backend is not containerized.
 - macOS-specific details (the disk path and the `en0` network interface) need changing on other systems.
 - The log generator produces synthetic logs.
 
@@ -407,9 +425,10 @@ sum(count_over_time({service="log-generator"} |= "ERROR" [1m]))
 - [ ] Idle check in the scenario script
 - [ ] Incident summaries that combine an anomaly with related logs (rule-based first, optional local LLM later)
 - [ ] Anomaly detection on more metrics (memory, network, log error rate)
-- [ ] Automated tests for the API
+- [x] Automated tests for the API
 - [ ] Containerize the backend and run everything with Docker Compose
-- [ ] CI with GitHub Actions (tests, Docker build, dependency scan)
+- [x] CI with GitHub Actions (tests)
+- [ ] Add a Docker build and dependency scan to CI
 - [ ] Infrastructure as Code with Terraform against a local emulator, to stay free
 - [ ] Architecture diagram and demo video
 

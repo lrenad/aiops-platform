@@ -10,6 +10,10 @@ I built it to learn observability, containers, backend development, and anomaly 
 
 ---
 
+![AIOps Overview dashboard](docs/screenshots/dashboard.png)
+
+*The Grafana dashboard during a test: CPU load and a failing service were started on purpose, the backend opened an incident, and it resolved after the load ended. The test used shorter check and quiet times than the defaults.*
+
 ## Table of contents
 
 1. [What it does](#what-it-does)

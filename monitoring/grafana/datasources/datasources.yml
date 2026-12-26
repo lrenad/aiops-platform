@@ -1,0 +1,15 @@
+# Named apart from data sources added by hand, so those are never overwritten.
+apiVersion: 1
+
+datasources:
+  - name: AIOps Prometheus
+    uid: aiops-prometheus
+    type: prometheus
+    url: http://prometheus:9090
+    jsonData:
+      timeInterval: 15s
+
+  - name: AIOps Loki
+    uid: aiops-loki
+    type: loki
+    url: http://loki:3100

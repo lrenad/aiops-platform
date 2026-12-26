@@ -1,6 +1,7 @@
 fastapi
 uvicorn[standard]
 httpx
+prometheus-client
 pandas
 # The saved model only loads reliably with the version that trained it.
 # After changing this, rebuild the image and run ai-engine/training/train.py again.

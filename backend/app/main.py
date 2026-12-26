@@ -11,9 +11,17 @@ from pathlib import Path
 import httpx
 import joblib
 import pandas as pd
-from fastapi import FastAPI, HTTPException, Query
+from fastapi import FastAPI, HTTPException, Query, Response
+from prometheus_client import CONTENT_TYPE_LATEST, Gauge, generate_latest
 
-from app.db import extend_open_incident, init_db, list_incidents, resolve_quiet_incidents, save_incident
+from app.db import (
+    count_open_incidents,
+    extend_open_incident,
+    init_db,
+    list_incidents,
+    resolve_quiet_incidents,
+    save_incident,
+)
 from app.summary import LOG_QUERY, MAX_LOG_LINES, WINDOW_MINUTES, analyze_logs, write_summary
 
 PROMETHEUS_URL = os.getenv("PROMETHEUS_URL", "http://localhost:9090")
@@ -61,6 +69,19 @@ def load_detectors():
 
 
 BASELINE, FOREST = load_detectors()
+
+# Published on /metrics for Prometheus, and shown on the Grafana dashboard.
+CPU_LIMIT_GAUGE = Gauge("aiops_cpu_limit_percent", "CPU above this is an anomaly")
+CPU_LIMIT_GAUGE.set_function(lambda: z_score_limit() if BASELINE else float("nan"))
+OPEN_INCIDENTS_GAUGE = Gauge("aiops_open_incidents", "Incidents that are not resolved")
+OPEN_INCIDENTS_GAUGE.set_function(lambda: count_open_incidents())
+LAST_CHECK_GAUGE = Gauge(
+    "aiops_last_successful_check_timestamp_seconds", "When a CPU reading was last judged, 0 if never"
+)
+
+
+def z_score_limit() -> float:
+    return BASELINE["cpu_mean"] + Z_LIMIT * BASELINE["cpu_std"]
 
 
 def check_coverage():
@@ -134,7 +155,7 @@ def detect(value: float, history: list) -> dict:
             status_code=503,
             detail="Detector files not found. Run ai-engine/training/train.py first.",
         )
-    z_limit = BASELINE["cpu_mean"] + Z_LIMIT * BASELINE["cpu_std"]
+    z_limit = z_score_limit()
     forest_flag = FOREST.predict(pd.DataFrame({"cpu_percent": [value]}))[0] == -1
     verdicts = {
         "z_score_limit": round(z_limit, 2),
@@ -193,6 +214,11 @@ def health():
     return {"status": "ok"}
 
 
+@app.get("/metrics")
+def prometheus_metrics():
+    return Response(generate_latest(), media_type=CONTENT_TYPE_LATEST)
+
+
 @app.get("/metrics/cpu")
 def cpu_usage():
     return {"metric": "cpu_percent", "value": fetch_cpu()}
@@ -226,6 +252,7 @@ def _run_check() -> dict:
     value = fetch_cpu()
     verdicts = detect(value, fetch_cpu_history())
     is_anomaly, limit, method = decide(verdicts)
+    LAST_CHECK_GAUGE.set_to_current_time()
     # Before grouping, so an anomaly after a long quiet period opens a new incident.
     for incident_id in resolve_quiet_incidents("cpu_percent", QUIET_MINUTES):
         logger.info("Incident %s resolved", incident_id)

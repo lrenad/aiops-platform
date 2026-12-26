@@ -112,6 +112,13 @@ def resolve_quiet_incidents(metric: str, quiet_minutes: float) -> list:
     return [row["id"] for row in rows]
 
 
+def count_open_incidents() -> int:
+    conn = _connect()
+    count = conn.execute("SELECT COUNT(*) FROM incidents WHERE status = 'open'").fetchone()[0]
+    conn.close()
+    return count
+
+
 def list_incidents(limit: int = 50) -> list:
     conn = _connect()
     rows = conn.execute(

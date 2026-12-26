@@ -33,7 +33,7 @@ I built it to learn observability, containers, backend development, and anomaly 
 
 - **Collects metrics:** CPU, memory, disk, and network usage from the host machine using Node Exporter, stored in Prometheus.
 - **Collects logs:** container logs gathered by Grafana Alloy and stored in Loki, searchable with LogQL.
-- **Visualizes everything:** Grafana dashboards show metrics and logs side by side.
+- **Visualizes everything:** a Grafana dashboard, loaded automatically from this repository, shows CPU against the anomaly limit, incidents, and log errors.
 - **Serves data through an API:** a FastAPI backend fetches the current CPU usage from Prometheus and recent logs from Loki.
 - **Detects anomalies:** four detectors (z-score, rolling limit, Isolation Forest, fixed threshold) judge each CPU reading. The z-score decides, and the response shows what the others said.
 - **Checks automatically:** the backend checks the CPU every minute, without anyone calling the API.
@@ -97,7 +97,10 @@ aiops-platform/
 ├── docker-compose.yml            # backend, Prometheus, Grafana, Loki, Alloy, log generator
 ├── monitoring/
 │   ├── prometheus/prometheus.yml # scrape configuration
-│   └── alloy/config.alloy        # Docker log collection pipeline
+│   ├── alloy/config.alloy        # Docker log collection pipeline
+│   └── grafana/
+│       ├── datasources/          # Prometheus and Loki connections
+│       └── dashboards/           # AIOps Overview dashboard
 ├── backend/
 │   ├── app/
 │   │   ├── main.py               # FastAPI routes and detector logic
@@ -171,12 +174,15 @@ docker compose ps
 | Prometheus | http://localhost:9090 |
 | Loki | http://localhost:3100 (API only) |
 
-In Prometheus, **Status → Targets** should show both targets as **UP**. Grafana asks you to change the default `admin` password on first login.
+In Prometheus, **Status → Targets** should show all three targets as **UP**. Grafana asks you to change the default `admin` password on first login.
 
-### 4. Connect Grafana to the data sources
+### 4. Open the dashboard
 
-1. **Connections → Data sources → Add data source → Prometheus**, URL `http://prometheus:9090`
-2. **Connections → Data sources → Add data source → Loki**, URL `http://loki:3100`
+Open http://localhost:3000/d/aiops-overview. The data sources and the **AIOps Overview** dashboard are loaded from [`monitoring/grafana`](monitoring/grafana), so there is nothing to set up by hand.
+
+The anomaly limit appears only after the detectors are trained in step 6. To change the dashboard permanently, export it from Grafana and replace `aiops-overview.json`, because changes made in the browser cannot be saved over the version in the repository.
+
+If you are upgrading an existing copy, run `docker compose up -d --build` and then `docker compose restart prometheus` to load the new configuration.
 
 ### 5. Set up the Python environment
 
@@ -264,6 +270,7 @@ Incidents, Grafana settings, and Loki logs are kept in named volumes. Prometheus
 | Method | Endpoint | Description |
 |---|---|---|
 | GET | `/health` | Service health check |
+| GET | `/metrics` | The anomaly limit, open incidents, and time of the last check, in Prometheus format |
 | GET | `/metrics/cpu` | Current CPU usage from Prometheus (average over the last minute) |
 | GET | `/logs` | Recent logs from Loki. Optional `service` (default `log-generator`), `level` (`INFO`, `WARNING`, `ERROR`), and `limit` (1-200, default 20) |
 | GET | `/anomalies` | Checks the current CPU value with all four detectors |
@@ -456,6 +463,8 @@ sum(count_over_time({service="log-generator"} |= "ERROR" [1m]))
 - **Median instead of mean for the rolling limit:** one brief spike in a full 30-minute history moves it much less than an average. Result 3 shows the limits of this.
 - **Learn the baseline from labeled scenarios:** controlled tests give ground truth, which lets precision and recall be measured instead of guessed.
 - **Checks inside the API process:** a background task needs no extra service. A separate worker would be the next step if the backend had to run as several processes.
+- **Dashboard as code:** the dashboard and its data sources live in the repository, so every copy of the project shows the same thing.
+- **Monitor the monitor:** the dashboard shows when the last check succeeded, because a broken detector looks the same as a quiet system.
 - **One incident per spike:** a new incident every minute would bury the useful information.
 - **Rules before an LLM for summaries:** rules are free, predictable, and testable, and they cannot invent a cause. A local LLM could later rewrite the same evidence.
 - **Save the incident even if logs fail:** the anomaly matters more than its explanation.
@@ -480,7 +489,8 @@ sum(count_over_time({service="log-generator"} |= "ERROR" [1m]))
 - The summary describes the moment an incident opened. Logs that arrive later are not added.
 - Checks run inside the API process, so the backend must run as a single process, and nothing is checked while it is down.
 - Incident summaries match the words `ERROR` and `WARNING` in log lines. They show what happened at the same time as an anomaly, not its cause. Alloy looks for new containers about once a minute, so logs from a container that has just started may be missing.
-- There are no notifications. Incidents are only visible through the API.
+- There are no notifications. Incidents are only visible on the dashboard and through the API.
+- The incident list on the dashboard comes from the backend logs, so incidents that opened outside the selected time range are not shown there. `/incidents` lists them all.
 - The automated tests cover the API and detector logic with simulated Prometheus and Loki responses. The data scripts are untested, and nothing tests the full running stack.
 - macOS-specific details (the disk path and the `en0` network interface) need changing on other systems.
 - The log generator produces synthetic logs.
@@ -508,6 +518,7 @@ sum(count_over_time({service="log-generator"} |= "ERROR" [1m]))
 - [ ] Idle check in the scenario script
 - [x] Rule-based incident summaries that combine an anomaly with related logs
 - [x] Automatic checks, with repeated anomalies grouped into one incident
+- [x] Grafana dashboard loaded from the repository
 - [ ] Notifications when an incident opens
 - [ ] Optional: summaries written by a local LLM from the same evidence
 - [ ] Anomaly detection on more metrics (memory, network, log error rate)

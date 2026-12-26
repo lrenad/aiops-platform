@@ -1,7 +1,10 @@
+import asyncio
 import json
 import logging
 import os
+import threading
 import time
+from contextlib import asynccontextmanager
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
@@ -10,7 +13,7 @@ import joblib
 import pandas as pd
 from fastapi import FastAPI, HTTPException, Query
 
-from app.db import init_db, list_incidents, save_incident
+from app.db import extend_open_incident, init_db, list_incidents, resolve_quiet_incidents, save_incident
 from app.summary import LOG_QUERY, MAX_LOG_LINES, WINDOW_MINUTES, analyze_logs, write_summary
 
 PROMETHEUS_URL = os.getenv("PROMETHEUS_URL", "http://localhost:9090")
@@ -29,7 +32,22 @@ MIN_SAMPLES = 3
 
 logger = logging.getLogger("uvicorn.error")
 
-app = FastAPI(title="AIOps Platform API")
+# Seconds between automatic checks. 0 turns them off.
+CHECK_INTERVAL_SECONDS = float(os.getenv("CHECK_INTERVAL_SECONDS", "60"))
+# An incident is resolved after this long without an anomaly.
+QUIET_MINUTES = float(os.getenv("QUIET_MINUTES", "5"))
+
+
+@asynccontextmanager
+async def lifespan(_app):
+    task = asyncio.create_task(check_loop()) if CHECK_INTERVAL_SECONDS > 0 else None
+    yield
+    if task:
+        task.cancel()
+        await asyncio.gather(task, return_exceptions=True)
+
+
+app = FastAPI(title="AIOps Platform API", lifespan=lifespan)
 init_db()
 
 
@@ -195,17 +213,55 @@ def check_anomaly():
     }
 
 
-@app.post("/analyze")
-def analyze():
+# Automatic checks and /analyze calls take turns, so they cannot open two incidents at once.
+check_lock = threading.Lock()
+
+
+def run_check() -> dict:
+    with check_lock:
+        return _run_check()
+
+
+def _run_check() -> dict:
     value = fetch_cpu()
     verdicts = detect(value, fetch_cpu_history())
     is_anomaly, limit, method = decide(verdicts)
+    # Before grouping, so an anomaly after a long quiet period opens a new incident.
+    for incident_id in resolve_quiet_incidents("cpu_percent", QUIET_MINUTES):
+        logger.info("Incident %s resolved", incident_id)
     if not is_anomaly:
         return {"is_anomaly": False, "value": value, "decided_by": method, "detectors": verdicts, "incident": None}
 
-    logs = fetch_incident_logs()
-    incident = save_incident("cpu_percent", value, limit, write_summary(value, limit, logs), logs)
+    incident = extend_open_incident("cpu_percent", value)
+    if incident is None:
+        logs = fetch_incident_logs()
+        incident = save_incident("cpu_percent", value, limit, write_summary(value, limit, logs), logs)
+        logger.warning("Incident %s opened: %s", incident["id"], incident["summary"])
     return {"is_anomaly": True, "value": value, "decided_by": method, "detectors": verdicts, "incident": incident}
+
+
+async def check_loop():
+    last_problem = None
+    while True:
+        await asyncio.sleep(CHECK_INTERVAL_SECONDS)
+        problem = None
+        try:
+            await asyncio.to_thread(run_check)
+        except HTTPException as error:
+            problem = error.detail
+        except Exception as error:  # one failed check must not stop the next ones
+            problem = repr(error)
+        # Log a lasting problem once, not on every check.
+        if problem and problem != last_problem:
+            logger.warning("Automatic check failed: %s", problem)
+        elif last_problem and not problem:
+            logger.info("Automatic checks are working again")
+        last_problem = problem
+
+
+@app.post("/analyze")
+def analyze():
+    return run_check()
 
 
 @app.get("/incidents")

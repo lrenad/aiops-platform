@@ -36,7 +36,8 @@ I built it to learn observability, containers, backend development, and anomaly 
 - **Visualizes everything:** Grafana dashboards show metrics and logs side by side.
 - **Serves data through an API:** a FastAPI backend fetches the current CPU usage from Prometheus and recent logs from Loki.
 - **Detects anomalies:** four detectors (z-score, rolling limit, Isolation Forest, fixed threshold) judge each CPU reading. The z-score decides, and the response shows what the others said.
-- **Stores incidents:** anomalies found by `POST /analyze` are saved to a SQLite database and listed through the API.
+- **Checks automatically:** the backend checks the CPU every minute, without anyone calling the API.
+- **Groups incidents:** repeated anomalies during one spike become one incident in a SQLite database, which is resolved after 5 quiet minutes.
 - **Explains incidents with logs:** each incident gets a short summary of the errors and warnings logged around it, compared with the minutes before.
 - **Guards against bad readings:** if the machine was asleep and Prometheus has too few recent samples, the API says so instead of judging an unreliable value.
 - **Includes a test bench:** scripts that create labeled load scenarios, collect the matching metrics, and compare the detectors with precision and recall.
@@ -234,6 +235,8 @@ uvicorn app.main:app --reload
 | `LOKI_URL` | `http://localhost:3100` |
 | `MODEL_DIR` | `ai-engine/models` |
 | `DB_PATH` | `backend/incidents.db` |
+| `CHECK_INTERVAL_SECONDS` | `60` (`0` turns automatic checks off) |
+| `QUIET_MINUTES` | `5` |
 
 The container keeps incidents in its own Docker volume, so they are separate from the local `incidents.db`.
 
@@ -264,7 +267,7 @@ Incidents, Grafana settings, and Loki logs are kept in named volumes. Prometheus
 | GET | `/metrics/cpu` | Current CPU usage from Prometheus (average over the last minute) |
 | GET | `/logs` | Recent logs from Loki. Optional `service` (default `log-generator`), `level` (`INFO`, `WARNING`, `ERROR`), and `limit` (1-200, default 20) |
 | GET | `/anomalies` | Checks the current CPU value with all four detectors |
-| POST | `/analyze` | Same check, and saves an incident with a log summary when the deciding detector flags an anomaly |
+| POST | `/analyze` | Runs the automatic check right now: opens or extends an incident if there is an anomaly |
 | GET | `/incidents` | Lists stored incidents, newest first. Optional `limit` (1-200, default 50) |
 
 Illustrative response from `GET /anomalies` (values are examples, not a measured result):
@@ -289,11 +292,20 @@ Illustrative response from `GET /anomalies` (values are examples, not a measured
 
 `rolling` and `rolling_limit` are `null` when there are fewer than 40 recent history points (about 10 minutes).
 
-Nothing calls `/analyze` automatically. Each call that finds an anomaly saves a new incident, so repeated calls during one spike create several.
+### Automatic checks and incidents
+
+The backend runs the same check as `POST /analyze` every 60 seconds:
+
+- **Anomaly, no open incident:** a new incident is opened with a log summary.
+- **Anomaly, incident already open:** that incident is extended. `detections` goes up, and `last_seen_at` and `peak_value` are updated.
+- **No anomaly for 5 minutes:** the incident is marked `resolved`.
+- **Reading unavailable or unreliable:** nothing is changed, and the problem is logged once until it clears.
+
+CPU usage is averaged over one minute, so an incident ends a little after the load does.
 
 ### Incident summaries
 
-When `/analyze` finds an anomaly, it reads the application logs from Loki and applies simple rules:
+When a check opens an incident, it reads the application logs from Loki and applies simple rules:
 
 1. Count errors and warnings in the last 5 minutes.
 2. Compare the errors with the 5 minutes before that. A change is reported only if the count at least doubled or halved, and by 5 or more.
@@ -309,6 +321,10 @@ Illustrative incident:
   "value": 28.76,
   "threshold": 14.01,
   "status": "open",
+  "last_seen_at": "2026-01-01T12:03:00+00:00",
+  "peak_value": 41.2,
+  "detections": 4,
+  "resolved_at": null,
   "summary": "CPU was 28.8%, above the limit of 14.0%. Application logs from the last 5 minutes: errors 12, warnings 0. Errors were up from 0 in the 5 minutes before that. Main message: \"ERROR database connection timeout\" from shop (count 12).",
   "logs": {
     "window_minutes": 5,
@@ -439,6 +455,8 @@ sum(count_over_time({service="log-generator"} |= "ERROR" [1m]))
 - **Z-score decides, rolling limit is informational:** the adaptive limit was expected to be better, but testing showed that recent spikes hide later anomalies. The trade-off is that the z-score baseline can go stale and needs occasional retraining.
 - **Median instead of mean for the rolling limit:** one brief spike in a full 30-minute history moves it much less than an average. Result 3 shows the limits of this.
 - **Learn the baseline from labeled scenarios:** controlled tests give ground truth, which lets precision and recall be measured instead of guessed.
+- **Checks inside the API process:** a background task needs no extra service. A separate worker would be the next step if the backend had to run as several processes.
+- **One incident per spike:** a new incident every minute would bury the useful information.
 - **Rules before an LLM for summaries:** rules are free, predictable, and testable, and they cannot invent a cause. A local LLM could later rewrite the same evidence.
 - **Save the incident even if logs fail:** the anomaly matters more than its explanation.
 - **Ports bound to `127.0.0.1`:** the monitoring tools are not reachable from other devices on the network.
@@ -459,9 +477,10 @@ sum(count_over_time({service="log-generator"} |= "ERROR" [1m]))
 - The rolling limit misses anomalies that follow a recent spike and gets used to sustained load, so it does not decide.
 - `run_scenario.py` does not check that the machine is idle before it starts.
 - Isolation Forest uses a single feature here, so it cannot show the multi-metric advantages it is designed for.
-- Incidents stay `open`, because there is no endpoint to close them.
+- The summary describes the moment an incident opened. Logs that arrive later are not added.
+- Checks run inside the API process, so the backend must run as a single process, and nothing is checked while it is down.
 - Incident summaries match the words `ERROR` and `WARNING` in log lines. They show what happened at the same time as an anomaly, not its cause. Alloy looks for new containers about once a minute, so logs from a container that has just started may be missing.
-- Checks run only when the API is called. There is no scheduler or alerting.
+- There are no notifications. Incidents are only visible through the API.
 - The automated tests cover the API and detector logic with simulated Prometheus and Loki responses. The data scripts are untested, and nothing tests the full running stack.
 - macOS-specific details (the disk path and the `en0` network interface) need changing on other systems.
 - The log generator produces synthetic logs.
@@ -488,6 +507,8 @@ sum(count_over_time({service="log-generator"} |= "ERROR" [1m]))
 - [x] Evaluate the rolling detector on the labeled scenarios
 - [ ] Idle check in the scenario script
 - [x] Rule-based incident summaries that combine an anomaly with related logs
+- [x] Automatic checks, with repeated anomalies grouped into one incident
+- [ ] Notifications when an incident opens
 - [ ] Optional: summaries written by a local LLM from the same evidence
 - [ ] Anomaly detection on more metrics (memory, network, log error rate)
 - [x] Automated tests for the API

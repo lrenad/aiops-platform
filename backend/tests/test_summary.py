@@ -103,3 +103,4 @@ def test_old_database_is_upgraded_without_losing_incidents(monkeypatch, tmp_path
     new, old = db.list_incidents()
     assert (new["summary"], new["logs"]) == ("text", {"errors": 1})
     assert (old["value"], old["summary"], old["logs"]) == (20, None, None)
+    assert (old["last_seen_at"], old["peak_value"], old["detections"]) == ("t", 20, 1)

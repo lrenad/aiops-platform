@@ -1,6 +1,7 @@
 import httpx
 import pytest
 
+import app.db as db
 import app.main as main
 
 CPU_ENDPOINTS = [("GET", "/metrics/cpu"), ("GET", "/anomalies"), ("POST", "/analyze")]
@@ -48,9 +49,9 @@ def test_analyze_saves_nothing_when_normal(client):
     assert client.get("/incidents").json() == {"incidents": []}
 
 
-def test_incidents_newest_first_with_limit(client, backends):
-    for backends.cpu in (20.0, 21.0, 22.0):
-        client.post("/analyze")
+def test_incidents_newest_first_with_limit(client):
+    for value in (20.0, 21.0, 22.0):
+        db.save_incident("cpu_percent", value, 14.0, "text", None)
     incidents = client.get("/incidents", params={"limit": 2}).json()["incidents"]
     assert [incident["value"] for incident in incidents] == [22.0, 21.0]
 

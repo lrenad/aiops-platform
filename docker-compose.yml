@@ -35,8 +35,6 @@ services:
       PROMETHEUS_URL: http://prometheus:9090
       LOKI_URL: http://loki:3100
       CHECK_INTERVAL_SECONDS: 60
-      # Set in .env. Empty turns Slack notifications off.
-      SLACK_WEBHOOK_URL: ${SLACK_WEBHOOK_URL:-}
     volumes:
       - ./ai-engine/models:/models:ro
       - backend-data:/data

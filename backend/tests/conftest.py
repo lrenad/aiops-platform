@@ -13,7 +13,6 @@ _import_dir = tempfile.TemporaryDirectory()
 db.DB_PATH = Path(_import_dir.name) / "import.db"
 
 import app.main as main  # noqa: E402
-import app.notify as notify  # noqa: E402
 
 QUIET_HISTORY = [7.0] * 121
 
@@ -37,9 +36,6 @@ class FakeBackends:
         self.status = 200
         self.loki_failure = None
         self.loki_params = None
-        self.slack_posts = []
-        self.slack_failure = None
-        self.slack_status = 200
 
     def get(self, url, params, timeout):
         if self.failure:
@@ -57,20 +53,10 @@ class FakeBackends:
         return httpx.Response(self.status, json={"data": {"result": result}}, request=httpx.Request("GET", url))
 
 
-    def post(self, url, json, timeout):
-        self.slack_posts.append((url, json))
-        if self.slack_failure:
-            raise self.slack_failure
-        return httpx.Response(self.slack_status, request=httpx.Request("POST", url))
-
-
 @pytest.fixture
 def backends(monkeypatch):
     fake = FakeBackends()
     monkeypatch.setattr(main.httpx, "get", fake.get)
-    # Tests must never post to a real channel, even if the variable is set.
-    monkeypatch.setattr(main.httpx, "post", fake.post)
-    monkeypatch.setattr(notify, "SLACK_WEBHOOK_URL", "")
     return fake
 
 

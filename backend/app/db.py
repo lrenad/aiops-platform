@@ -96,7 +96,7 @@ def extend_open_incident(metric: str, value: float) -> dict | None:
 
 
 def resolve_quiet_incidents(metric: str, quiet_minutes: float) -> list:
-    """Resolve open incidents with no detection in the last quiet_minutes, and return them."""
+    """Resolve open incidents with no detection in the last quiet_minutes. Returns their ids."""
     now = _now()
     conn = _connect()
     rows = conn.execute(
@@ -108,11 +108,8 @@ def resolve_quiet_incidents(metric: str, quiet_minutes: float) -> list:
             "UPDATE incidents SET status = 'resolved', resolved_at = ? WHERE id = ?", (_text(now), row["id"])
         )
     conn.commit()
-    resolved = [
-        _to_dict(conn.execute("SELECT * FROM incidents WHERE id = ?", (row["id"],)).fetchone()) for row in rows
-    ]
     conn.close()
-    return resolved
+    return [row["id"] for row in rows]
 
 
 def count_open_incidents() -> int:

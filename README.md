@@ -43,6 +43,7 @@ I built it to learn observability, containers, backend development, and anomaly 
 - **Checks automatically:** the backend checks the CPU every minute, without anyone calling the API.
 - **Groups incidents:** repeated anomalies during one spike become one incident in a SQLite database, which is resolved after 5 quiet minutes.
 - **Explains incidents with logs:** each incident gets a short summary of the errors and warnings logged around it, compared with the minutes before.
+- **Notifies on Slack (optional):** one message when an incident opens and one when it resolves.
 - **Guards against bad readings:** if the machine was asleep and Prometheus has too few recent samples, the API says so instead of judging an unreliable value.
 - **Includes a test bench:** scripts that create labeled load scenarios, collect the matching metrics, and compare the detectors with precision and recall.
 
@@ -98,6 +99,7 @@ Everything is free and runs locally.
 ```
 aiops-platform/
 ├── .github/workflows/tests.yml   # runs the tests on GitHub Actions
+├── .env.example                  # template for the Slack webhook setting
 ├── docker-compose.yml            # backend, Prometheus, Grafana, Loki, Alloy, log generator
 ├── monitoring/
 │   ├── prometheus/prometheus.yml # scrape configuration
@@ -108,6 +110,7 @@ aiops-platform/
 ├── backend/
 │   ├── app/
 │   │   ├── main.py               # FastAPI routes and detector logic
+│   │   ├── notify.py             # Slack notifications
 │   │   ├── summary.py            # rule-based incident summaries from logs
 │   │   └── db.py                 # SQLite incident storage
 │   ├── Dockerfile                # backend container image
@@ -229,6 +232,24 @@ curl -X POST http://127.0.0.1:8000/analyze
 curl "http://127.0.0.1:8000/logs?level=ERROR&limit=5"
 ```
 
+### Slack notifications (optional)
+
+1. In Slack, [create an app with an incoming webhook](https://docs.slack.dev/messaging/sending-messages-using-incoming-webhooks) for the channel you want, and copy the webhook URL.
+2. Copy the template and paste the URL into `.env`:
+
+   ```bash
+   cp .env.example .env
+   ```
+
+3. Restart the backend and send a test message:
+
+   ```bash
+   docker compose up -d backend
+   docker compose exec backend python -m app.notify
+   ```
+
+You get one message when an incident opens, with its summary, and one when it resolves, with the peak and duration. Treat the webhook URL like a password: anyone who has it can post to the channel. If it leaks, revoke it in Slack.
+
 ### Developing the backend
 
 After changing the code, rebuild the container with `docker compose up -d --build backend`. For automatic reloading, run the API outside Docker instead:
@@ -247,6 +268,7 @@ uvicorn app.main:app --reload
 | `DB_PATH` | `backend/incidents.db` |
 | `CHECK_INTERVAL_SECONDS` | `60` (`0` turns automatic checks off) |
 | `QUIET_MINUTES` | `5` |
+| `SLACK_WEBHOOK_URL` | empty (notifications off) |
 
 The container keeps incidents in its own Docker volume, so they are separate from the local `incidents.db`.
 
@@ -471,7 +493,7 @@ sum(count_over_time({service="log-generator"} |= "ERROR" [1m]))
 - **Monitor the monitor:** the dashboard shows when the last check succeeded, because a broken detector looks the same as a quiet system.
 - **One incident per spike:** a new incident every minute would bury the useful information.
 - **Rules before an LLM for summaries:** rules are free, predictable, and testable, and they cannot invent a cause. A local LLM could later rewrite the same evidence.
-- **Save the incident even if logs fail:** the anomaly matters more than its explanation.
+- **Save the incident even if logs or Slack fail:** the anomaly matters more than its explanation or its notification.
 - **Ports bound to `127.0.0.1`:** the monitoring tools are not reachable from other devices on the network.
 
 ## Lessons learned
@@ -493,7 +515,7 @@ sum(count_over_time({service="log-generator"} |= "ERROR" [1m]))
 - The summary describes the moment an incident opened. Logs that arrive later are not added.
 - Checks run inside the API process, so the backend must run as a single process, and nothing is checked while it is down.
 - Incident summaries match the words `ERROR` and `WARNING` in log lines. They show what happened at the same time as an anomaly, not its cause. Alloy looks for new containers about once a minute, so logs from a container that has just started may be missing.
-- There are no notifications. Incidents are only visible on the dashboard and through the API.
+- A Slack message that fails to send is logged but not retried.
 - The incident list on the dashboard comes from the backend logs, so incidents that opened outside the selected time range are not shown there. `/incidents` lists them all.
 - The automated tests cover the API and detector logic with simulated Prometheus and Loki responses. The data scripts are untested, and nothing tests the full running stack.
 - macOS-specific details (the disk path and the `en0` network interface) need changing on other systems.
@@ -505,6 +527,8 @@ sum(count_over_time({service="log-generator"} |= "ERROR" [1m]))
 - The backend container runs as a non-root user and mounts the model folder read-only.
 - Alloy mounts the Docker socket to read container logs. That gives it visibility into Docker, which is acceptable on a personal laptop but should not be copied to shared or public servers.
 - Change the default Grafana password on first login.
+- The Slack webhook URL is read from `.env`, which Git ignores, and is never written to the logs. Log text is escaped before it is sent, so a log line cannot trigger `@channel`.
+- Incident summaries sent to Slack contain log messages, so do not turn this on if your logs hold sensitive data.
 - Secrets, the virtual environment, the database, and metric CSV files are excluded through `.gitignore`.
 
 ## Roadmap
@@ -523,7 +547,7 @@ sum(count_over_time({service="log-generator"} |= "ERROR" [1m]))
 - [x] Rule-based incident summaries that combine an anomaly with related logs
 - [x] Automatic checks, with repeated anomalies grouped into one incident
 - [x] Grafana dashboard loaded from the repository
-- [ ] Notifications when an incident opens
+- [x] Slack notifications when an incident opens and resolves
 - [ ] Optional: summaries written by a local LLM from the same evidence
 - [ ] Anomaly detection on more metrics (memory, network, log error rate)
 - [x] Automated tests for the API

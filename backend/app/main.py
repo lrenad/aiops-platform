@@ -22,6 +22,7 @@ from app.db import (
     resolve_quiet_incidents,
     save_incident,
 )
+from app.notify import opened_message, resolved_message, send_slack
 from app.summary import LOG_QUERY, MAX_LOG_LINES, WINDOW_MINUTES, analyze_logs, write_summary
 
 PROMETHEUS_URL = os.getenv("PROMETHEUS_URL", "http://localhost:9090")
@@ -254,8 +255,9 @@ def _run_check() -> dict:
     is_anomaly, limit, method = decide(verdicts)
     LAST_CHECK_GAUGE.set_to_current_time()
     # Before grouping, so an anomaly after a long quiet period opens a new incident.
-    for incident_id in resolve_quiet_incidents("cpu_percent", QUIET_MINUTES):
-        logger.info("Incident %s resolved", incident_id)
+    for resolved in resolve_quiet_incidents("cpu_percent", QUIET_MINUTES):
+        logger.info("Incident %s resolved", resolved["id"])
+        send_slack(resolved_message(resolved))
     if not is_anomaly:
         return {"is_anomaly": False, "value": value, "decided_by": method, "detectors": verdicts, "incident": None}
 
@@ -264,6 +266,7 @@ def _run_check() -> dict:
         logs = fetch_incident_logs()
         incident = save_incident("cpu_percent", value, limit, write_summary(value, limit, logs), logs)
         logger.warning("Incident %s opened: %s", incident["id"], incident["summary"])
+        send_slack(opened_message(incident))
     return {"is_anomaly": True, "value": value, "decided_by": method, "detectors": verdicts, "incident": incident}
 
 
